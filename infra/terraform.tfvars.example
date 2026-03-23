@@ -1,0 +1,2 @@
+# Copy to terraform.tfvars (not committed) and set your ECR image.
+worker_image = "ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/REPO_NAME:latest"

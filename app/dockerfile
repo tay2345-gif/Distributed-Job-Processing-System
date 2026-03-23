@@ -1,0 +1,14 @@
+# ECS EC2 in this repo uses x86_64 AMIs; build as amd64 so Apple Silicon (arm64) laptops
+# don’t produce images that fail with: exec /usr/local/bin/python: exec format error
+FROM --platform=linux/amd64 python:3.11-slim
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+EXPOSE 80
+
+CMD ["python", "app.py"]

@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Task console</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div class="bg-grid" aria-hidden="true"></div>
+    <div class="wrap">
+      <header class="hero">
+        <p class="eyebrow">ECS · Flask · SQS · DynamoDB</p>
+        <h1>Task console</h1>
+        <p class="lede">
+          Queue work through SQS, watch workers complete it, and inspect results
+          stored in DynamoDB — all from one place.
+        </p>
+      </header>
+
+      <main class="layout">
+        <section class="panel panel--action" aria-labelledby="submit-heading">
+          <div class="panel__head">
+            <h2 id="submit-heading">Submit a task</h2>
+            <p class="muted">Creates a new id and enqueues it for your workers.</p>
+          </div>
+          <button type="button" class="btn btn--primary" id="submit-task">
+            <span class="btn__label">Enqueue task</span>
+            <span class="btn__spinner" hidden aria-hidden="true"></span>
+          </button>
+          <p class="hint muted" id="submit-hint" role="status"></p>
+        </section>
+
+        <section class="panel panel--list" aria-labelledby="tasks-heading">
+          <div class="panel__head panel__head--row">
+            <div>
+              <h2 id="tasks-heading">Completed tasks</h2>
+              <p class="muted">Rows from your DynamoDB table (after workers run).</p>
+            </div>
+            <button type="button" class="btn btn--ghost" id="refresh-tasks">
+              Refresh
+            </button>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data" id="tasks-table">
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Timestamp</th>
+                </tr>
+              </thead>
+              <tbody id="tasks-body">
+                <tr class="placeholder-row">
+                  <td colspan="3">
+                    <span class="muted">Loading…</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="hint muted" id="tasks-hint" role="status"></p>
+        </section>
+      </main>
+
+      <footer class="foot muted">
+        <span>Health: <a href="/health">/health</a></span>
+        <span>JSON: <code>GET /tasks</code> · <code>POST /task</code></span>
+      </footer>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+    <script>
+      const $ = (sel) => document.querySelector(sel);
+      const toastEl = $("#toast");
+      let toastTimer;
+
+      function showToast(message, kind = "info") {
+        toastEl.textContent = message;
+        toastEl.dataset.kind = kind;
+        toastEl.hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastEl.hidden = true;
+        }, 4200);
+      }
+
+      function setLoading(btn, loading) {
+        const spin = btn.querySelector(".btn__spinner");
+        btn.disabled = loading;
+        if (spin) spin.hidden = !loading;
+      }
+
+      async function submitTask() {
+        const btn = $("#submit-task");
+        const hint = $("#submit-hint");
+        hint.textContent = "";
+        setLoading(btn, true);
+        try {
+          const res = await fetch("/task", {
+            method: "POST",
+            headers: { Accept: "application/json" },
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.message || res.statusText);
+          hint.textContent = `Queued task ${data.id}`;
+          showToast("Task enqueued", "ok");
+          await loadTasks();
+        } catch (e) {
+          hint.textContent = String(e.message || e);
+          showToast("Could not enqueue task", "err");
+        } finally {
+          setLoading(btn, false);
+        }
+      }
+
+      function formatTs(ts) {
+        if (ts == null) return "—";
+        const n = Number(ts);
+        if (!Number.isFinite(n)) return String(ts);
+        const d = new Date(n * 1000);
+        return d.toLocaleString();
+      }
+
+      async function loadTasks() {
+        const body = $("#tasks-body");
+        const hint = $("#tasks-hint");
+        const btn = $("#refresh-tasks");
+        hint.textContent = "";
+        setLoading(btn, true);
+        body.innerHTML =
+          '<tr class="placeholder-row"><td colspan="3"><span class="muted">Loading…</span></td></tr>';
+        try {
+          const res = await fetch("/tasks", { headers: { Accept: "application/json" } });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.message || res.statusText);
+          if (!Array.isArray(data) || data.length === 0) {
+            body.innerHTML =
+              '<tr class="placeholder-row"><td colspan="3"><span class="muted">No tasks yet — submit one and wait for a worker.</span></td></tr>';
+            return;
+          }
+          body.innerHTML = "";
+          data
+            .slice()
+            .sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0))
+            .forEach((row) => {
+              const tr = document.createElement("tr");
+              tr.innerHTML = `
+                <td><code>${row.id ?? "—"}</code></td>
+                <td><span class="pill">${row.status ?? "—"}</span></td>
+                <td>${formatTs(row.timestamp)}</td>`;
+              body.appendChild(tr);
+            });
+        } catch (e) {
+          body.innerHTML =
+            '<tr class="placeholder-row"><td colspan="3"><span class="muted">Could not load tasks.</span></td></tr>';
+          hint.textContent = String(e.message || e);
+          showToast("Failed to load tasks", "err");
+        } finally {
+          setLoading(btn, false);
+        }
+      }
+
+      $("#submit-task").addEventListener("click", submitTask);
+      $("#refresh-tasks").addEventListener("click", loadTasks);
+      loadTasks();
+    </script>
+  </body>
+</html>
